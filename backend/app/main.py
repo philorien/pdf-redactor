@@ -10,12 +10,14 @@ Endpoints:
 """
 
 import os
+import re
 import uuid
 import time
 import asyncio
 import logging
 from io import BytesIO
 from contextlib import asynccontextmanager
+from urllib.parse import quote
 
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,6 +25,7 @@ from fastapi.responses import StreamingResponse
 from dotenv import load_dotenv
 
 from app.models import (
+    RESERVED_CATEGORIES,
     TextBlock,
     UploadResponse,
     ClassifyRequest,
@@ -213,17 +216,18 @@ async def redact_document(req: RedactRequest):
             detail="Document has not been classified yet. Call /api/classify first.",
         )
 
-    if req.selected_show not in classification.shows:
+    if (
+        req.selected_show not in classification.shows
+        or req.selected_show in RESERVED_CATEGORIES
+    ):
         raise HTTPException(
             status_code=400,
             detail=f"Show '{req.selected_show}' not found. Available: {classification.shows}",
         )
 
-    # Determine which block IDs to KEEP (selected show + GLOBAL)
-    # GLOBAL_REDACT blocks (aggregate totals) are intentionally NOT kept
-    keep_ids: set[int] = set()
-    keep_ids.update(classification.assignments.get(req.selected_show, []))
-    keep_ids.update(classification.assignments.get("GLOBAL", []))
+    # Keep the selected show's blocks + GLOBAL. GLOBAL_REDACT blocks
+    # (aggregate totals) are intentionally NOT kept.
+    keep_ids = classification.kept_block_ids(req.selected_show)
 
     # Everything else gets redacted (other shows, UNCLASSIFIED, GLOBAL_REDACT)
     blocks_to_redact = [b for b in doc["blocks"] if b.block_id not in keep_ids]
@@ -241,10 +245,20 @@ async def redact_document(req: RedactRequest):
     return StreamingResponse(
         BytesIO(redacted_pdf),
         media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'attachment; filename="redacted_{req.selected_show}.pdf"'
-        },
+        headers={"Content-Disposition": _attachment_header(f"redacted_{req.selected_show}.pdf")},
     )
+
+
+def _attachment_header(filename: str) -> str:
+    """
+    Build a Content-Disposition header that survives any show name.
+
+    HTTP headers must be latin-1, so a name like "Don’t Panic" (curly
+    apostrophe) would crash the response. Send an ASCII-only fallback plus the
+    real name percent-encoded per RFC 6266 / RFC 5987.
+    """
+    fallback = re.sub(r"[^A-Za-z0-9._-]+", "_", filename)
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
 
 
 @app.post("/api/extract", response_model=ExtractResponse)

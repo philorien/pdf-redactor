@@ -26,10 +26,30 @@ class ClassifyRequest(BaseModel):
     document_id: str
 
 
+# Assignment keys that are categories, not shows.
+RESERVED_CATEGORIES = frozenset({"GLOBAL", "GLOBAL_REDACT", "UNCLASSIFIED"})
+
+
 class ClassifyResponse(BaseModel):
     """AI classification result mapping block IDs to shows."""
     shows: list[str]
     assignments: dict[str, list[int]]  # show_name | "GLOBAL" | "UNCLASSIFIED" -> [block_ids]
+
+    def kept_block_ids(self, selected_show: str) -> set[int]:
+        """
+        Block IDs to keep in the selected show's redacted copy: its own blocks
+        plus GLOBAL ones.
+
+        Fail-closed: a block the model also put under any other key (another
+        show, GLOBAL_REDACT, UNCLASSIFIED) is redacted, even though the prompt
+        asks for exactly one category per block.
+        """
+        keep = set(self.assignments.get(selected_show, []))
+        keep.update(self.assignments.get("GLOBAL", []))
+        for key, ids in self.assignments.items():
+            if key not in (selected_show, "GLOBAL"):
+                keep.difference_update(ids)
+        return keep
 
 
 class RedactRequest(BaseModel):

@@ -151,6 +151,16 @@ npm run dev
 
 Open `http://localhost:3000`.
 
+### Tests
+
+```bash
+cd backend
+pip install -r requirements-dev.txt
+pytest
+```
+
+The suite generates every PDF in code, so no real contracts are needed. Claude and Google Sheets are mocked; no API keys required. The redaction tests check that a redacted string can't be recovered from the output by any route: page text (including off-page), form fields, links, metadata, bookmarks, attachments, and every object and decompressed stream in the file.
+
 ### Google Sheets
 
 1. Create a Google Cloud project, enable **Google Sheets API**.
@@ -182,7 +192,9 @@ Open `http://localhost:3000`.
 
 - **In-memory storage** — Documents live in `documents` dict. Restarting the backend clears them. No database.
 - **Text PDFs only** — Scanned/image PDFs have no extractable text blocks. Use OCR upstream if needed.
-- **Permanent redaction** — `apply_redactions()` destroys the underlying text. Redacted areas are black rectangles.
+- **Permanent, fail-closed redaction** — `apply_redactions()` destroys the underlying text, and the output is saved with garbage collection so the original content streams aren't left in the file as orphaned objects. Redacted areas are filled white (PyMuPDF's default).
+- **Only kept text survives** — Before extraction and redaction, form fields and annotations are flattened into page content, hidden layers are made visible, and anything outside the visible page is removed, so the classifier sees everything redaction acts on. Images are never classified: only image pixels under a kept text block survive (e.g. the scan behind an OCR layer); logos and signatures elsewhere are blanked. Metadata, bookmarks, attachments and page thumbnails are stripped.
+- **Conflicting AI labels** — If the model puts a block under more than one category, it is kept only if every label is the selected show or `GLOBAL`. Anything else is redacted.
 - **Append behavior** — `worksheet.append_row(..., table_range="A1")` ensures rows append after real data, not phantom rows from deleted content.
 - **Credentials** — `credentials.json` and `.env` are gitignored. Use `GOOGLE_CREDENTIALS_JSON` env var if file read fails (e.g. permissions).
 
