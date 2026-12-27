@@ -12,7 +12,7 @@ import logging
 
 import anthropic
 
-from app.models import TextBlock, ClassifyResponse, ShowData
+from app.models import TextBlock, ClassifyResponse, ShowData, RESERVED_CATEGORIES
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +103,14 @@ def _validate_classification(
     Missing IDs are added to UNCLASSIFIED.
     """
 
-    shows = classification.get("shows", [])
+    # A show can't use a category name: selecting a "show" called UNCLASSIFIED
+    # would keep every block the model couldn't place.
+    shows: list[str] = []
+    for show in classification.get("shows", []):
+        if show in RESERVED_CATEGORIES:
+            logger.warning("AI listed reserved category %r as a show; ignoring it", show)
+        elif show not in shows:
+            shows.append(show)
     assignments = classification.get("assignments", {})
 
     # Collect all IDs the model returned
